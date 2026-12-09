@@ -1,0 +1,9 @@
+# Local Voice MCP - pinned runtime dependencies (Python 3.12)
+mcp[cli]==1.26.0
+faster-whisper==1.2.1
+kokoro-onnx==0.6.1
+onnxruntime==1.32.0
+sounddevice==0.5.6
+soundfile==0.13.1
+numpy==2.2.6
+huggingface-hub==0.36.1
