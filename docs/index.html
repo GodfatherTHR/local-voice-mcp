@@ -24,6 +24,7 @@
         <a href="#features">Features</a>
         <a href="#quickstart">Quickstart</a>
         <a href="#tools">Tools</a>
+        <a href="#clients">Clients</a>
         <a class="btn btn-small ghost" href="https://github.com/GodfatherTHR/local-voice-mcp" target="_blank" rel="noreferrer">
           <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16"><path fill="currentColor" d="M12 .7a11.3 11.3 0 0 0-3.6 22c.6.1.8-.2.8-.5v-2c-3.1.7-3.8-1.3-3.8-1.3-.5-1.3-1.2-1.6-1.2-1.6-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.8 2.7 1.3 3.3 1 .1-.8.4-1.3.7-1.6-2.5-.3-5.1-1.2-5.1-5.5 0-1.2.4-2.2 1.2-3-.2-.3-.5-1.4.1-3 0 0 .9-.3 3.1 1.2a10.8 10.8 0 0 1 5.6 0c2.2-1.5 3.1-1.2 3.1-1.2.6 1.6.2 2.7.1 3 .7.8 1.2 1.8 1.2 3 0 4.3-2.6 5.2-5.1 5.5.4.4.8 1 .8 2.1v3.1c0 .3.2.6.8.5A11.3 11.3 0 0 0 12 .7Z"/></svg>
           GitHub
@@ -199,6 +200,112 @@ py -3.12 -m venv .venv
               <tr><td><code>list_voices</code></td><td>Returns the Kokoro voice ids available in the pack.</td><td>—</td></tr>
             </tbody>
           </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="clients">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="eyebrow">Connect</p>
+          <h2>Works with your agent</h2>
+          <p class="section-lede">local-voice-mcp speaks plain MCP over stdio. Point any client at the venv Python and the server file.</p>
+        </div>
+        <div class="client-guide reveal">
+          <div class="tabs" role="tablist" aria-label="MCP clients">
+            <button class="tab is-active" role="tab" aria-selected="true" aria-controls="panel-claude" id="tab-claude" data-tab="claude">Claude Desktop</button>
+            <button class="tab" role="tab" aria-selected="false" aria-controls="panel-cursor" id="tab-cursor" data-tab="cursor" tabindex="-1">Cursor / Windsurf</button>
+            <button class="tab" role="tab" aria-selected="false" aria-controls="panel-cline" id="tab-cline" data-tab="cline" tabindex="-1">Cline</button>
+            <button class="tab" role="tab" aria-selected="false" aria-controls="panel-continue" id="tab-continue" data-tab="continue" tabindex="-1">Continue</button>
+            <button class="tab" role="tab" aria-selected="false" aria-controls="panel-generic" id="tab-generic" data-tab="generic" tabindex="-1">Generic stdio</button>
+          </div>
+          <div class="tab-panels">
+            <div class="code-card tab-panel" id="panel-claude" role="tabpanel" aria-labelledby="tab-claude">
+              <div class="code-head">
+                <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="code-title">%APPDATA%\Claude\claude_desktop_config.json</span>
+                <button class="copy" data-copy="cfg-claude">Copy</button>
+              </div>
+              <pre id="cfg-claude"><code>{
+  "mcpServers": {
+    "local-voice": {
+      "command": "C:\\path\\to\\local-voice-mcp\\.venv\\Scripts\\python.exe",
+      "args": ["C:\\path\\to\\local-voice-mcp\\server.py"],
+      "env": {
+        "HF_HUB_DISABLE_PROGRESS_BARS": "1",
+        "OMP_NUM_THREADS": "4",
+        "VOICE_MCP_INPUT_DEVICE": "2"
+      }
+    }
+  }
+}</code></pre>
+            </div>
+            <div class="code-card tab-panel" id="panel-cursor" role="tabpanel" aria-labelledby="tab-cursor" hidden>
+              <div class="code-head">
+                <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="code-title">mcp.json (project or global)</span>
+                <button class="copy" data-copy="cfg-cursor">Copy</button>
+              </div>
+              <pre id="cfg-cursor"><code>{
+  "mcpServers": {
+    "local-voice": {
+      "command": "C:\\path\\to\\local-voice-mcp\\.venv\\Scripts\\python.exe",
+      "args": ["C:\\path\\to\\local-voice-mcp\\server.py"],
+      "env": { "VOICE_MCP_INPUT_DEVICE": "2" }
+    }
+  }
+}</code></pre>
+            </div>
+            <div class="code-card tab-panel" id="panel-cline" role="tabpanel" aria-labelledby="tab-cline" hidden>
+              <div class="code-head">
+                <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="code-title">Cline MCP settings</span>
+                <button class="copy" data-copy="cfg-cline">Copy</button>
+              </div>
+              <pre id="cfg-cline"><code>{
+  "mcpServers": {
+    "local-voice": {
+      "command": "C:\\path\\to\\local-voice-mcp\\.venv\\Scripts\\python.exe",
+      "args": ["C:\\path\\to\\local-voice-mcp\\server.py"],
+      "env": { "VOICE_MCP_INPUT_DEVICE": "2" },
+      "disabled": false,
+      "autoApprove": []
+    }
+  }
+}</code></pre>
+            </div>
+            <div class="code-card tab-panel" id="panel-continue" role="tabpanel" aria-labelledby="tab-continue" hidden>
+              <div class="code-head">
+                <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="code-title">~/.continue/config.yaml</span>
+                <button class="copy" data-copy="cfg-continue">Copy</button>
+              </div>
+              <pre id="cfg-continue"><code>mcpServers:
+  - name: local-voice
+    command: C:\path\to\local-voice-mcp\.venv\Scripts\python.exe
+    args:
+      - C:\path\to\local-voice-mcp\server.py
+    env:
+      HF_HUB_DISABLE_PROGRESS_BARS: "1"
+      OMP_NUM_THREADS: "4"
+      VOICE_MCP_INPUT_DEVICE: "2"</code></pre>
+            </div>
+            <div class="code-card tab-panel" id="panel-generic" role="tabpanel" aria-labelledby="tab-generic" hidden>
+              <div class="code-head">
+                <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="code-title">Any stdio harness</span>
+                <button class="copy" data-copy="cfg-generic">Copy</button>
+              </div>
+              <pre id="cfg-generic"><code>{
+  "name": "local-voice",
+  "type": "stdio",
+  "command": "C:\\path\\to\\local-voice-mcp\\.venv\\Scripts\\python.exe",
+  "args": ["C:\\path\\to\\local-voice-mcp\\server.py"],
+  "env": { "VOICE_MCP_INPUT_DEVICE": "2" }
+}</code></pre>
+            </div>
+          </div>
+          <p class="client-note">Restart the client after editing its config. The input and output devices are chosen with <code>VOICE_MCP_INPUT_DEVICE</code> and <code>VOICE_MCP_OUTPUT_DEVICE</code>.</p>
         </div>
       </div>
     </section>

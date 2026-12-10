@@ -541,6 +541,39 @@ pre code {
   overflow: auto;
   background: var(--panel);
 }
+
+.client-guide {
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.02);
+  padding: 22px;
+  min-width: 0;
+}
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.tab {
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 0.84rem;
+  padding: 8px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+}
+.tab:hover { color: var(--text); border-color: rgba(255, 255, 255, 0.28); }
+.tab.is-active {
+  color: #04120f;
+  background: var(--gradient);
+  border-color: transparent;
+  font-weight: 650;
+}
+.tab-panel[hidden] { display: none; }
+.client-note {
+  margin: 16px 2px 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
 table { width: 100%; border-collapse: collapse; min-width: 640px; }
 th, td { text-align: left; padding: 16px 20px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th {
