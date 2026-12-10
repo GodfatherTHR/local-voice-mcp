@@ -187,6 +187,13 @@ every device index and name; the server accepts either an index or a unique
 part of the name. Prefer MME/DirectSound/WASAPI devices; the WDM-KS devices on
 this machine opened but delivered no audio frames.
 
+### Website
+
+The landing page lives in `docs/` and is plain HTML/CSS/JS with no build step.
+Open `docs/index.html` directly, or serve it with
+`python -m http.server -d docs`. To publish it, set GitHub Pages to the `main`
+branch with `/docs` as the source.
+
 ## Other MCP clients
 
 Use the absolute path to the virtual environment's Python and to `server.py`:

@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>local-voice-mcp — give your agent ears and a voice</title>
+  <meta name="description" content="A fully local, low-latency speech layer for any MCP client. Whisper listens, Kokoro speaks, nothing leaves your machine.">
+  <meta name="theme-color" content="#07090f">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2307090f'/%3E%3Cpath d='M7 16h2m4-6v12m4-9v6m4-11v16m4-9v2' stroke='%235eead4' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header" id="top">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="local-voice-mcp home">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M6 16h2.2M12 10v12M17 12.5v7M22 7.5v17M27 14v4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+        </svg>
+        <span>local<span class="dim">-voice-mcp</span></span>
+      </a>
+      <nav class="nav" aria-label="Primary">
+        <a href="#features">Features</a>
+        <a href="#quickstart">Quickstart</a>
+        <a href="#tools">Tools</a>
+        <a class="btn btn-small ghost" href="https://github.com/GodfatherTHR/local-voice-mcp" target="_blank" rel="noreferrer">
+          <svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16"><path fill="currentColor" d="M12 .7a11.3 11.3 0 0 0-3.6 22c.6.1.8-.2.8-.5v-2c-3.1.7-3.8-1.3-3.8-1.3-.5-1.3-1.2-1.6-1.2-1.6-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.8 2.7 1.3 3.3 1 .1-.8.4-1.3.7-1.6-2.5-.3-5.1-1.2-5.1-5.5 0-1.2.4-2.2 1.2-3-.2-.3-.5-1.4.1-3 0 0 .9-.3 3.1 1.2a10.8 10.8 0 0 1 5.6 0c2.2-1.5 3.1-1.2 3.1-1.2.6 1.6.2 2.7.1 3 .7.8 1.2 1.8 1.2 3 0 4.3-2.6 5.2-5.1 5.5.4.4.8 1 .8 2.1v3.1c0 .3.2.6.8.5A11.3 11.3 0 0 0 12 .7Z"/></svg>
+          GitHub
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <div class="container hero-inner">
+        <div class="hero-copy">
+          <span class="badge"><span class="pulse-dot" aria-hidden="true"></span> MCP · fully local · no cloud</span>
+          <h1>Give your agent <span class="gradient">ears and a voice</span>.</h1>
+          <p class="lede">A low-latency speech layer for any MCP client: Whisper hears you, Kokoro answers out loud, and every byte stays on your machine.</p>
+          <div class="cta-row">
+            <a class="btn primary" href="#quickstart">Get started</a>
+            <a class="btn ghost" href="https://github.com/GodfatherTHR/local-voice-mcp" target="_blank" rel="noreferrer">View the source</a>
+          </div>
+          <dl class="stats">
+            <div><dt>Handshake</dt><dd>~2 s</dd></div>
+            <div><dt>Memory</dt><dd>&lt;1 GB</dd></div>
+            <div><dt>Audio leaves</dt><dd>never</dd></div>
+          </dl>
+        </div>
+
+        <div class="hero-visual" aria-hidden="true">
+          <canvas id="waveform"></canvas>
+          <div class="transcript">
+            <div class="line user">
+              <span class="who">you</span>
+              <p>Hey, can you hear me?</p>
+            </div>
+            <div class="line agent">
+              <span class="who">agent</span>
+              <p>Loud and clear. What should we work on?</p>
+            </div>
+            <div class="meter">
+              <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="eyebrow">Why local</p>
+          <h2>Speech that never leaves the room</h2>
+          <p class="section-lede">Two small models on the CPU do the whole job. No API keys, no uploads, no surprise bills.</p>
+        </div>
+        <div class="cards">
+          <article class="card reveal">
+            <div class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 3v9m0 0a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v3a3 3 0 0 0 3 3Zm-7 3a7 7 0 0 0 14 0M12 18v3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            </div>
+            <h3>Private by design</h3>
+            <p>Capture, transcription, synthesis, and playback all run on your machine. Audio is held in memory and never written to disk.</p>
+          </article>
+          <article class="card reveal">
+            <div class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M4 14a8 8 0 0 1 16 0M7 14a5 5 0 0 1 10 0M10 14a2 2 0 0 1 4 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="17.5" r="1.4" fill="currentColor"/></svg>
+            </div>
+            <h3>Hears you fast</h3>
+            <p>Faster-Whisper Small, INT8 on four CPU threads, with Silero VAD and adaptive endpointing so replies start when you stop talking.</p>
+          </article>
+          <article class="card reveal">
+            <div class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4Zm13.5-1.5a6 6 0 0 1 0 9M20 5a10 10 0 0 1 0 14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+            <h3>Natural voice</h3>
+            <p>Kokoro-82M speaks with 54 voices and streams sentence by sentence, so long answers stay conversational instead of silent.</p>
+          </article>
+          <article class="card reveal">
+            <div class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M8 4v16M16 4v16M4 8h4M4 16h4M16 8h4M16 16h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            </div>
+            <h3>Any MCP client</h3>
+            <p>Plain stdio JSON-RPC with four small tools. Point Command Code, Claude Desktop, Cursor, or your own harness at it once.</p>
+          </article>
+          <article class="card reveal">
+            <div class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
+            </div>
+            <h3>Warm and quick</h3>
+            <p>Models load once in the background at startup. After that a turn is immediate — no cold starts in the middle of a conversation.</p>
+          </article>
+          <article class="card reveal">
+            <div class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M7 8h10M7 12h10M7 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><rect x="3.5" y="3.5" width="17" height="17" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
+            </div>
+            <h3>Hands-free turns</h3>
+            <p>A <code>converse</code> tool speaks a prompt, waits, and listens for the reply. One call, one full turn, no typing.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section flow-section">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="eyebrow">The loop</p>
+          <h2>From microphone to speaker in one turn</h2>
+        </div>
+        <ol class="flow reveal">
+          <li><span class="step-num">1</span><strong>Listen</strong><small>16 kHz mono capture, speech onset, silence end</small></li>
+          <li aria-hidden="true" class="flow-arrow">→</li>
+          <li><span class="step-num">2</span><strong>Transcribe</strong><small>Faster-Whisper INT8 with Silero VAD</small></li>
+          <li aria-hidden="true" class="flow-arrow">→</li>
+          <li><span class="step-num">3</span><strong>Think</strong><small>your agent gets plain text over MCP</small></li>
+          <li aria-hidden="true" class="flow-arrow">→</li>
+          <li><span class="step-num">4</span><strong>Speak</strong><small>Kokoro synthesis, streamed to your speakers</small></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="section" id="quickstart">
+      <div class="container quickstart">
+        <div class="quickstart-copy reveal">
+          <p class="eyebrow">Setup</p>
+          <h2>Running in three steps</h2>
+          <ol class="steps">
+            <li><span>1</span><div><strong>Clone and install</strong><p>Python 3.12 recommended. The pinned requirements keep the runtime reproducible.</p></div></li>
+            <li><span>2</span><div><strong>Download the models once</strong><p>About 700 MB of Whisper and Kokoro weights, verified after download.</p></div></li>
+            <li><span>3</span><div><strong>Check audio, then connect</strong><p><code>test_audio.py</code> confirms your mic and speakers before your client connects.</p></div></li>
+          </ol>
+          <a class="text-link" href="https://github.com/GodfatherTHR/local-voice-mcp#readme" target="_blank" rel="noreferrer">Full setup notes on GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+
+        <div class="code-stack reveal">
+          <div class="code-card">
+            <div class="code-head">
+              <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="code-title">PowerShell</span>
+              <button class="copy" data-copy="install">Copy</button>
+            </div>
+            <pre id="install"><code>git clone https://github.com/GodfatherTHR/local-voice-mcp.git
+cd local-voice-mcp
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe download_models.py
+.\.venv\Scripts\python.exe test_audio.py</code></pre>
+          </div>
+          <div class="code-card">
+            <div class="code-head">
+              <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="code-title">Connect to Command Code</span>
+              <button class="copy" data-copy="connect">Copy</button>
+            </div>
+            <pre id="connect"><code>cmdc mcp add --scope user --env "VOICE_MCP_INPUT_DEVICE=2" local-voice -- "path\to\.venv\Scripts\python.exe" "path\to\server.py"</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="tools">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="eyebrow">Toolbox</p>
+          <h2>Four tools, one conversation</h2>
+          <p class="section-lede">Everything an agent needs to hold a hands-free turn, exposed over MCP.</p>
+        </div>
+        <div class="table-wrap reveal">
+          <table>
+            <thead>
+              <tr><th scope="col">Tool</th><th scope="col">What it does</th><th scope="col">Arguments</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>listen</code></td><td>Records the mic, waits for speech, transcribes it.</td><td><code>max_duration_seconds</code>, <code>silence_timeout</code>, <code>language</code></td></tr>
+              <tr><td><code>speak</code></td><td>Cleans Markdown, synthesizes in chunks, plays and blocks until done.</td><td><code>text</code>, <code>voice</code>, <code>speed</code></td></tr>
+              <tr><td><code>converse</code></td><td>Speaks a prompt, pauses for echo, records one reply.</td><td><code>prompt_to_speak</code>, <code>voice</code>, <code>max_listen_seconds</code></td></tr>
+              <tr><td><code>list_voices</code></td><td>Returns the Kokoro voice ids available in the pack.</td><td>—</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="cta-band">
+      <div class="container cta-inner reveal">
+        <div>
+          <h2>Talk to your agent, not your keyboard</h2>
+          <p>Clone the repo and run <code>/voice</code> in a new session.</p>
+        </div>
+        <a class="btn primary" href="https://github.com/GodfatherTHR/local-voice-mcp" target="_blank" rel="noreferrer">Star on GitHub</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p>Built for local-first agents. Whisper and CTranslate2 are MIT; Kokoro weights are Apache 2.0.</p>
+      <p><a href="https://github.com/GodfatherTHR/local-voice-mcp" target="_blank" rel="noreferrer">github.com/GodfatherTHR/local-voice-mcp</a></p>
+      <p class="fine">© <span id="year">2026</span> local-voice-mcp</p>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>
