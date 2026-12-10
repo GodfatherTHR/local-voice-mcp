@@ -101,6 +101,7 @@ VOICES_PATH = KOKORO_DIR / "voices-v1.0.bin"
 CPU_THREADS = max(1, min(8, int(os.environ.get("VOICE_MCP_CPU_THREADS", "4"))))
 WHISPER_BEAM_SIZE = max(1, min(5, int(os.environ.get("VOICE_MCP_BEAM_SIZE", "1"))))
 WHISPER_COMPUTE = os.environ.get("VOICE_MCP_WHISPER_COMPUTE", "int8").strip() or "int8"
+WHISPER_DEVICE = os.environ.get("VOICE_MCP_WHISPER_DEVICE", "cpu").strip() or "cpu"
 KOKORO_MODEL_ENV = os.environ.get("VOICE_MCP_KOKORO_MODEL", "").strip()
 INPUT_DEVICE_ENV = os.environ.get("VOICE_MCP_INPUT_DEVICE", "").strip()
 OUTPUT_DEVICE_ENV = os.environ.get("VOICE_MCP_OUTPUT_DEVICE", "").strip()
@@ -382,7 +383,8 @@ def _load_whisper_into(state: AppState) -> None:
             if not (WHISPER_DIR / "model.bin").is_file():
                 raise _missing_model_error()
             log.info(
-                "Loading Faster-Whisper Small (CPU, %s, threads=%d, beam=%d)...",
+                "Loading Faster-Whisper Small (%s, %s, threads=%d, beam=%d)...",
+                WHISPER_DEVICE,
                 WHISPER_COMPUTE,
                 CPU_THREADS,
                 WHISPER_BEAM_SIZE,
@@ -390,7 +392,7 @@ def _load_whisper_into(state: AppState) -> None:
             started = time.perf_counter()
             whisper = WhisperModel(
                 str(WHISPER_DIR),
-                device="cpu",
+                device=WHISPER_DEVICE,
                 compute_type=WHISPER_COMPUTE,
                 cpu_threads=CPU_THREADS,
                 num_workers=1,

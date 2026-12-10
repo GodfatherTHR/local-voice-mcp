@@ -214,9 +214,11 @@ py -3.12 -m venv .venv
         <div class="client-guide reveal">
           <div class="tabs" role="tablist" aria-label="MCP clients">
             <button class="tab is-active" role="tab" aria-selected="true" aria-controls="panel-claude" id="tab-claude" data-tab="claude">Claude Desktop</button>
+            <button class="tab" role="tab" aria-selected="false" aria-controls="panel-codex" id="tab-codex" data-tab="codex" tabindex="-1">Codex</button>
             <button class="tab" role="tab" aria-selected="false" aria-controls="panel-cursor" id="tab-cursor" data-tab="cursor" tabindex="-1">Cursor / Windsurf</button>
             <button class="tab" role="tab" aria-selected="false" aria-controls="panel-cline" id="tab-cline" data-tab="cline" tabindex="-1">Cline</button>
             <button class="tab" role="tab" aria-selected="false" aria-controls="panel-continue" id="tab-continue" data-tab="continue" tabindex="-1">Continue</button>
+            <button class="tab" role="tab" aria-selected="false" aria-controls="panel-opencode" id="tab-opencode" data-tab="opencode" tabindex="-1">OpenCode</button>
             <button class="tab" role="tab" aria-selected="false" aria-controls="panel-generic" id="tab-generic" data-tab="generic" tabindex="-1">Generic stdio</button>
           </div>
           <div class="tab-panels">
@@ -239,6 +241,17 @@ py -3.12 -m venv .venv
     }
   }
 }</code></pre>
+            </div>
+            <div class="code-card tab-panel" id="panel-codex" role="tabpanel" aria-labelledby="tab-codex" hidden>
+              <div class="code-head">
+                <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="code-title">~/.codex/config.toml</span>
+                <button class="copy" data-copy="cfg-codex">Copy</button>
+              </div>
+              <pre id="cfg-codex"><code>[mcp_servers.local-voice]
+command = "C:\\path\\to\\local-voice-mcp\\.venv\\Scripts\\python.exe"
+args = ["C:\\path\\to\\local-voice-mcp\\server.py"]
+env = { VOICE_MCP_INPUT_DEVICE = "2" }</code></pre>
             </div>
             <div class="code-card tab-panel" id="panel-cursor" role="tabpanel" aria-labelledby="tab-cursor" hidden>
               <div class="code-head">
@@ -290,6 +303,27 @@ py -3.12 -m venv .venv
       OMP_NUM_THREADS: "4"
       VOICE_MCP_INPUT_DEVICE: "2"</code></pre>
             </div>
+            <div class="code-card tab-panel" id="panel-opencode" role="tabpanel" aria-labelledby="tab-opencode" hidden>
+              <div class="code-head">
+                <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="code-title">opencode.json (project or global)</span>
+                <button class="copy" data-copy="cfg-opencode">Copy</button>
+              </div>
+              <pre id="cfg-opencode"><code>{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "local-voice": {
+      "type": "local",
+      "command": [
+        "C:\\path\\to\\local-voice-mcp\\.venv\\Scripts\\python.exe",
+        "C:\\path\\to\\local-voice-mcp\\server.py"
+      ],
+      "enabled": true,
+      "environment": { "VOICE_MCP_INPUT_DEVICE": "2" }
+    }
+  }
+}</code></pre>
+            </div>
             <div class="code-card tab-panel" id="panel-generic" role="tabpanel" aria-labelledby="tab-generic" hidden>
               <div class="code-head">
                 <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -306,6 +340,24 @@ py -3.12 -m venv .venv
             </div>
           </div>
           <p class="client-note">Restart the client after editing its config. The input and output devices are chosen with <code>VOICE_MCP_INPUT_DEVICE</code> and <code>VOICE_MCP_OUTPUT_DEVICE</code>.</p>
+        </div>
+
+        <div class="gpu-card reveal">
+          <div class="gpu-copy">
+            <p class="eyebrow">Scaling up</p>
+            <h3>Have a GPU? Give the models more room.</h3>
+            <p>The defaults are tuned for CPU. On a CUDA machine, Whisper can move to the GPU with a larger checkpoint, and Kokoro runs through ONNX Runtime on the same device.</p>
+          </div>
+          <ul class="gpu-list">
+            <li>
+              <strong>Whisper on CUDA</strong>
+              <span>Set <code>VOICE_MCP_WHISPER_DEVICE=cuda</code> and <code>VOICE_MCP_WHISPER_COMPUTE=float16</code>, then point <code>VOICE_MCP_WHISPER_DIR</code> at a larger CTranslate2 checkpoint such as large-v3. Needs the CUDA 12 and cuDNN 9 runtime.</span>
+            </li>
+            <li>
+              <strong>Kokoro on CUDA</strong>
+              <span>Install <code>onnxruntime-gpu</code> instead of <code>onnxruntime</code>. kokoro-onnx passes every available execution provider, so CUDA is picked automatically; <code>ONNX_PROVIDER</code> can force one.</span>
+            </li>
+          </ul>
         </div>
       </div>
     </section>

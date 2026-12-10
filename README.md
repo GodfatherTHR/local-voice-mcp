@@ -319,12 +319,24 @@ Optional environment variables:
 | `VOICE_MCP_CPU_THREADS` | `4` | CTranslate2 and ONNX Runtime thread cap |
 | `VOICE_MCP_BEAM_SIZE` | `1` | Whisper beam size (1 = fastest, 5 = most accurate) |
 | `VOICE_MCP_WHISPER_COMPUTE` | `int8` | CTranslate2 compute type. `int8_float32` is ~20% faster on this AVX2 CPU while keeping INT8 weights. |
+| `VOICE_MCP_WHISPER_DEVICE` | `cpu` | CTranslate2 device. Set `cuda` for GPU transcription (needs the CUDA 12 / cuDNN 9 runtime). |
 | `VOICE_MCP_KOKORO_MODEL` | fp32 graph | Full path to a Kokoro ONNX file. Point this at `kokoro-v1.0.int8.onnx` to use INT8 (much slower on this CPU). |
 | `VOICE_MCP_INPUT_DEVICE` | OS default | Input index or device-name substring |
 | `VOICE_MCP_OUTPUT_DEVICE` | OS default | Output index or device-name substring |
 | `VOICE_MCP_MODELS_DIR` | `./models` | Root model directory |
 | `VOICE_MCP_WHISPER_DIR` | auto | Whisper model directory |
 | `VOICE_MCP_KOKORO_DIR` | `./models/kokoro` | Kokoro + voices directory |
+
+### GPU
+
+The defaults target CPU. Where a CUDA GPU is available:
+
+- **Whisper**: set `VOICE_MCP_WHISPER_DEVICE=cuda` and
+  `VOICE_MCP_WHISPER_COMPUTE=float16`, and point `VOICE_MCP_WHISPER_DIR` at a
+  larger CTranslate2 model (for example `large-v3`) for better accuracy.
+- **Kokoro**: install `onnxruntime-gpu` instead of `onnxruntime`; kokoro-onnx
+  passes every available execution provider to ONNX Runtime, so CUDA is used
+  automatically. `ONNX_PROVIDER` can force a specific provider.
 
 ## Startup, stdout, and the slow-disk design
 
