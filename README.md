@@ -168,14 +168,16 @@ a 10 second limit, then answer me with speak."
 ### Start talking: `/voice`
 
 A user-level custom command is installed at
-`~/.commandcode/commands/voice.md`. In a new session, type:
+`~/.commandcode/commands/voice.md`; the canonical copy is included in this repo
+at `commands/voice.md`. In a new session, type:
 
 ```text
 /voice
 ```
 
 It tells the agent to run the hands-free loop: `listen` for 20 seconds, answer
-concisely, `speak` at speed 1.15, then listen again. Say "stop" to end it. You
+in 2-3 short lines, always `speak` those lines at speed 1.15, then listen
+again. Say "stop" to end it. You
 can also start without the shortcut by saying: "Use the local-voice MCP
 server: listen, answer me out loud, then listen again."
 
