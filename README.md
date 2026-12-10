@@ -12,6 +12,8 @@ using:
 
 No audio leaves this machine, and the server never writes audio to disk.
 
+Landing page: <https://godfatherthr.github.io/local-voice-mcp/>
+
 ## Model choices, measured on the target i3-10100
 
 The specification allows either Kokoro graph (`kokoro-v1.0.int8.onnx` **or**
