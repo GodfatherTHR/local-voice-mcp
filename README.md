@@ -121,7 +121,7 @@ python3.12 -m venv .venv
 | --- | --- | --- |
 | `listen` | `max_duration_seconds=15`, `silence_timeout=1.5`, `language=None` | Records 16 kHz mono from the default (or configured) mic, waits for speech onset, stops after `silence_timeout` seconds of silence or at the max duration, transcribes in memory with English Faster-Whisper, and returns the text. `language="bn"` routes to the Bangla model. Returns `[No speech detected]` when silent. |
 | `listen_bangla` | `max_duration_seconds=20`, `silence_timeout=1.2` | Same capture as `listen`, transcribed with the Bangla Whisper model (`language="bn"`, `beam_size=1`, CPU INT8). Use this for clean Bangla transcripts in বাংলা script. |
-| `speak` | `text`, `voice="amelia"`, `speed=1.0` | Strips Markdown, splits into sentence-sized chunks, streams each chunk to the speaker as it is synthesized, and blocks until playback finishes. **Auto-routing:** text containing Bangla script (`[\u0980-\u09FF]`) is spoken by Piper bn_BD (female `speaker_id=0` by default; override with `VOICE_MCP_BANGLA_SPEAKER_ID`, `voice` ignored); anything else uses the NeuTTS `voice`. Returns `Spoken successfully.` |
+| `speak` | `text`, `voice="amelia"`, `speed=1.0` | Strips Markdown, splits into sentence-sized chunks, streams each chunk to the speaker as it is synthesized, and blocks until playback finishes. **Auto-routing:** text containing Bangla script (`[\u0980-\u09FF]`) is spoken by Piper bn_BD (female `speaker_id=15` by default; override with `VOICE_MCP_BANGLA_SPEAKER_ID`, `voice` ignored); anything else uses the NeuTTS `voice`. Returns `Spoken successfully.` |
 | `converse` | `prompt_to_speak`, `voice="amelia"`, `max_listen_seconds=15`, `language=None` | Speaks the prompt (same auto-routing as `speak`), waits 0.3 s for echo to decay, then records and returns the reply transcript. `language="bn"` transcribes the reply with the Bangla model. |
 | `list_voices` | none | Returns the NeuTTS English voice IDs. The Bangla voice `bn_BD-google-medium` is selected automatically by Bangla script — no need to pass it as `voice`. |
 
@@ -374,7 +374,7 @@ Optional environment variables:
 | `VOICE_MCP_KOKORO_DIR` | `./models/kokoro` | Kokoro + voices directory |
 | `VOICE_MCP_BANGLA_WHISPER_DIR` | `./models/bangla-asr-whisper-medium-live-ct2` | Bangla Whisper (CTranslate2 INT8) directory |
 | `VOICE_MCP_BANGLA_TTS_DIR` | `./models/bangla` | Piper bn_BD directory (`bn_BD-google-medium.onnx` + `.onnx.json`) |
-| `VOICE_MCP_BANGLA_SPEAKER_ID` | `0` | Piper bn_BD speaker id 0-15 (0 = female, confirmed by ear) |
+| `VOICE_MCP_BANGLA_SPEAKER_ID` | `15` | Piper bn_BD speaker id 0-15 (15 = female, confirmed by ear) |
 
 ### GPU
 

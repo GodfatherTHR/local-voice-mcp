@@ -155,14 +155,15 @@ else:
 BANGLA_TTS_MODEL = BANGLA_TTS_DIR / "bn_BD-google-medium.onnx"
 BANGLA_TTS_CONFIG = BANGLA_TTS_DIR / "bn_BD-google-medium.onnx.json"
 BANGLA_TTS_VOICE_ID = "bn_BD-google-medium"
-# Female speaker for bn_BD-google-medium (16 speakers, ids 0-15). Speaker 0
-# was confirmed by ear on the target machine as the female voice; override
-# with VOICE_MCP_BANGLA_SPEAKER_ID if you prefer a different speaker.
+# Female speaker for bn_BD-google-medium (16 speakers, ids 0-15). Speaker 15
+# was confirmed by ear on the target machine as the female voice (raw files
+# here: bn/bn_BD/google/medium/samples/speaker_15.mp3); override with
+# VOICE_MCP_BANGLA_SPEAKER_ID if you prefer a different speaker.
 BANGLA_SPEAKER_ID = max(
     0,
     min(
         15,
-        int(os.environ.get("VOICE_MCP_BANGLA_SPEAKER_ID", "0").strip() or "0"),
+        int(os.environ.get("VOICE_MCP_BANGLA_SPEAKER_ID", "15").strip() or "15"),
     ),
 )
 
@@ -1452,7 +1453,7 @@ async def speak(
 
     Language routing is automatic: if the text contains any Bangla-script
     character ([\\u0980-\\u09FF]) it is spoken with Piper bn_BD
-    (bn_BD-google-medium, female speaker_id=0) and the voice argument is ignored;
+    (bn_BD-google-medium, female speaker_id=15) and the voice argument is ignored;
     otherwise it is spoken with the NeuTTS voice named by `voice`.
     """
     state = _require_state()
