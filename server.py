@@ -155,6 +155,16 @@ else:
 BANGLA_TTS_MODEL = BANGLA_TTS_DIR / "bn_BD-google-medium.onnx"
 BANGLA_TTS_CONFIG = BANGLA_TTS_DIR / "bn_BD-google-medium.onnx.json"
 BANGLA_TTS_VOICE_ID = "bn_BD-google-medium"
+# Female speaker for bn_BD-google-medium (16 speakers, ids 0-15). Speaker 0
+# was confirmed by ear on the target machine as the female voice; override
+# with VOICE_MCP_BANGLA_SPEAKER_ID if you prefer a different speaker.
+BANGLA_SPEAKER_ID = max(
+    0,
+    min(
+        15,
+        int(os.environ.get("VOICE_MCP_BANGLA_SPEAKER_ID", "0").strip() or "0"),
+    ),
+)
 
 # NeuTTS Mini 1 (GGUF, CPU). The ~80 MB model files live in the standard
 # Hugging Face cache; override NEUTTS_MODEL_DIR to pin an explicit local
@@ -517,7 +527,7 @@ def _warm_up_bangla_tts(state: AppState) -> None:
     try:
         for _chunk in state.piper_bn.synthesize(
             "হ্যালো, এটি একটি ওয়ার্ম-আপ।",
-            syn_config=SynthesisConfig(speaker_id=0),
+            syn_config=SynthesisConfig(speaker_id=BANGLA_SPEAKER_ID),
         ):
             pass
     except Exception:
@@ -1119,7 +1129,7 @@ def _synthesize_bangla(
         raise RuntimeError("piper-tts SynthesisConfig is not available")
     parts: list[np.ndarray] = []
     for chunk in voice.synthesize(
-        text, syn_config=SynthesisConfig(speaker_id=0)
+        text, syn_config=SynthesisConfig(speaker_id=BANGLA_SPEAKER_ID)
     ):
         samples = np.asarray(chunk.audio_float_array, dtype=np.float32).reshape(-1)
         if samples.size:
@@ -1134,7 +1144,7 @@ def _speak_bangla_impl(state: AppState, cleaned: str, speed: float) -> str:
 
     Caller holds _audio_lock and has validated `speed`. The NeuTTS `voice`
     argument does not apply here: bn_BD-google-medium has a single voice,
-    addressed with SynthesisConfig(speaker_id=0).
+    addressed with SynthesisConfig(speaker_id=BANGLA_SPEAKER_ID).
     """
     if SynthesisConfig is None:
         raise RuntimeError("piper-tts SynthesisConfig is not available")
@@ -1142,15 +1152,16 @@ def _speak_bangla_impl(state: AppState, cleaned: str, speed: float) -> str:
     chunks = _split_for_speech(cleaned)
     log.info(
         "Speaking Bangla %d characters in %d chunk(s) with Piper %s "
-        "(speaker_id=0, speed %.2fx via playback rate)",
+        "(speaker_id=%d, speed %.2fx via playback rate)",
         len(cleaned),
         len(chunks),
         BANGLA_TTS_VOICE_ID,
+        BANGLA_SPEAKER_ID,
         speed,
     )
 
     sample_rate = state.piper_bn_sample_rate
-    syn_config = SynthesisConfig(speaker_id=0)
+    syn_config = SynthesisConfig(speaker_id=BANGLA_SPEAKER_ID)
     output_device = _output_device()
 
     with sd.OutputStream(
@@ -1441,7 +1452,7 @@ async def speak(
 
     Language routing is automatic: if the text contains any Bangla-script
     character ([\\u0980-\\u09FF]) it is spoken with Piper bn_BD
-    (bn_BD-google-medium, speaker_id=0) and the voice argument is ignored;
+    (bn_BD-google-medium, female speaker_id=0) and the voice argument is ignored;
     otherwise it is spoken with the NeuTTS voice named by `voice`.
     """
     state = _require_state()
