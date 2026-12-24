@@ -1,9 +1,18 @@
-# Local Voice MCP - pinned runtime dependencies (Python 3.12)
+# Local Voice MCP - runtime dependencies (Python 3.12)
+# TTS: NeuTTS Mini 1 (neuphonic/neutts-mini-1) via the `neutts` package.
+# Bangla TTS: Piper bn_BD-google-medium via `piper-tts` (CPU ONNX, no PyTorch).
+# Bangla STT: OmiKhan/bangla-asr-whisper-medium-live-ct2 via faster-whisper;
+# `librosa` normalizes captured audio to 16 kHz mono for that model.
+# NOTE: neutts requires huggingface-hub>=1.0, which conflicts with the old
+# Kokoro-era pin (0.36.1). Install into the global Python instead of the
+# project venv: pip install neutts faster-whisper sounddevice soundfile
+# numpy "huggingface-hub>=1.0"
 mcp[cli]==1.26.0
 faster-whisper==1.2.1
-kokoro-onnx==0.6.1
-onnxruntime==1.32.0
+neutts==2.0.0
+piper-tts==1.9.2
+librosa==1.0.1
 sounddevice==0.5.6
 soundfile==0.13.1
 numpy==2.2.6
-huggingface-hub==0.36.1
+huggingface-hub>=1.0

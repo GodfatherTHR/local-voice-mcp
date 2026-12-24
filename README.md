@@ -1,16 +1,24 @@
 # Local Voice MCP
 
-A fully local, low-latency speech layer for any MCP client. The agent can hear
-you through the default microphone and answer through the default speakers,
-using:
+A fully local, low-latency **bilingual (English + Bangla)** speech layer for
+any MCP client. The agent can hear you through the default microphone and
+answer through the default speakers, using:
 
-- **STT:** Faster-Whisper Small, CTranslate2 **INT8**, CPU with 4 threads and
-  Silero VAD
-- **TTS:** Kokoro-82M **ONNX** through `kokoro-onnx`, CPU with 4 ONNX
-  intra-op threads
+- **English STT:** Faster-Whisper Small, CTranslate2 **INT8**, CPU with 4
+  threads and Silero VAD
+- **Bangla STT:** `OmiKhan/bangla-asr-whisper-medium-live-ct2`, CTranslate2
+  **INT8** on CPU (4 threads, `language="bn"`, `beam_size=1`), 16 kHz mono
+  audio normalized with `librosa`
+- **English TTS:** NeuTTS Mini 1 (`neuphonic/neutts-mini-1`, GGUF on CPU,
+  streaming)
+- **Bangla TTS:** Piper `bn_BD-google-medium` (`rhasspy/piper-voices`), ONNX
+  on CPU via `piper-tts` — no GPU, no PyTorch anywhere
 - **Transport:** MCP **stdio** (`mcp[cli]` / FastMCP)
 
 No audio leaves this machine, and the server never writes audio to disk.
+`speak` auto-routes text containing Bangla script (`[\u0980-\u09FF]`) to
+Piper bn_BD, and everything else to English NeuTTS. Missing Bangla models
+never block the English tools.
 
 Landing page: <https://godfatherthr.github.io/local-voice-mcp/>
 
@@ -49,16 +57,23 @@ little faster than converting the 461 MB Systran checkpoint at load time.
 
 ```
 local-voice-mcp/
-  server.py            FastMCP server with listen / speak / converse / list_voices
+  server.py            FastMCP server: listen / listen_bangla / speak / converse / list_voices
   download_models.py   One-time downloader (writes ./models, verifies each model)
   test_audio.py        Standalone mic / STT / TTS / speaker verification
   requirements.txt     Pinned dependencies (Python 3.12)
+  commands/
+    voice.md           /voice — English hands-free loop
+    bn-voice.md        /bn-voice — Bangla hands-free loop
   models/              Created by download_models.py (gitignored)
-    faster-whisper-small-int8/
-    kokoro/
+    faster-whisper-small-int8/          English STT (CTranslate2 INT8)
+    kokoro/                              Legacy Kokoro download (unused by server.py)
       kokoro-v1.0.onnx
       kokoro-v1.0.int8.onnx
       voices-v1.0.bin
+    bangla-asr-whisper-medium-live-ct2/ Bangla STT (CTranslate2 INT8)
+    bangla/                             Bangla TTS (Piper)
+      bn_BD-google-medium.onnx
+      bn_BD-google-medium.onnx.json
 ```
 
 ## Setup (Windows PowerShell)
@@ -74,12 +89,15 @@ py -3.12 -m venv .venv
 ```
 
 `download_models.py` downloads the models once and verifies them by actually
-loading the CTranslate2 model and the ONNX graphs. It logs to stderr only and
-resumes partial downloads.
+loading the CTranslate2 models and the ONNX graphs (English Whisper, Bangla
+Whisper, Bangla Piper). It logs to stderr only and resumes partial downloads.
+Use `--skip-bangla-whisper` / `--skip-bangla-tts` to fetch only the pieces
+you need; `--force` re-downloads.
 
 `test_audio.py` loads the same models `server.py` uses, lists audio devices,
 synthesizes a sentence, plays it, transcribes it back without a microphone,
-and (unless `--skip-mic`) records a short microphone sample. Useful flags:
+and (unless `--skip-mic`) records a short microphone sample. `--bangla` adds
+a Piper bn_BD → Bangla Whisper round-trip. Useful flags:
 
 ```powershell
 .\.venv\Scripts\python.exe test_audio.py --models-only
@@ -101,22 +119,27 @@ python3.12 -m venv .venv
 
 | Tool | Arguments | Behavior |
 | --- | --- | --- |
-| `listen` | `max_duration_seconds=15`, `silence_timeout=1.5`, `language=None` | Records 16 kHz mono from the default (or configured) mic, waits for speech onset, stops after `silence_timeout` seconds of silence or at the max duration, transcribes in memory with Faster-Whisper, and returns the text. Returns `[No speech detected]` when silent. |
-| `speak` | `text`, `voice="af_heart"`, `speed=1.0` | Strips Markdown, splits into sentence-sized chunks, synthesizes the next chunk while the current one plays, plays chunks sequentially, and blocks until playback finishes. Returns `Spoken successfully.` |
-| `converse` | `prompt_to_speak`, `voice="af_heart"`, `max_listen_seconds=15` | Speaks the prompt, waits 0.3 s for echo to decay, then records and returns the reply transcript. |
-| `list_voices` | none | Returns the 54 Kokoro voice IDs in the voice pack. |
+| `listen` | `max_duration_seconds=15`, `silence_timeout=1.5`, `language=None` | Records 16 kHz mono from the default (or configured) mic, waits for speech onset, stops after `silence_timeout` seconds of silence or at the max duration, transcribes in memory with English Faster-Whisper, and returns the text. `language="bn"` routes to the Bangla model. Returns `[No speech detected]` when silent. |
+| `listen_bangla` | `max_duration_seconds=20`, `silence_timeout=1.2` | Same capture as `listen`, transcribed with the Bangla Whisper model (`language="bn"`, `beam_size=1`, CPU INT8). Use this for clean Bangla transcripts in বাংলা script. |
+| `speak` | `text`, `voice="amelia"`, `speed=1.0` | Strips Markdown, splits into sentence-sized chunks, streams each chunk to the speaker as it is synthesized, and blocks until playback finishes. **Auto-routing:** text containing Bangla script (`[\u0980-\u09FF]`) is spoken by Piper bn_BD (`speaker_id=0`, `voice` ignored); anything else uses the NeuTTS `voice`. Returns `Spoken successfully.` |
+| `converse` | `prompt_to_speak`, `voice="amelia"`, `max_listen_seconds=15`, `language=None` | Speaks the prompt (same auto-routing as `speak`), waits 0.3 s for echo to decay, then records and returns the reply transcript. `language="bn"` transcribes the reply with the Bangla model. |
+| `list_voices` | none | Returns the NeuTTS English voice IDs. The Bangla voice `bn_BD-google-medium` is selected automatically by Bangla script — no need to pass it as `voice`. |
 
 Capture-side endpointing uses an adaptive RMS noise floor, then Faster-Whisper
 runs its bundled Silero VAD (`vad_filter=True`) on the captured buffer. All
 audio operations are serialized by an internal lock, so the microphone never
 records the agent's own playback during a turn.
 
+The server instructions tell the agent: whenever you are spoken to in Bangla,
+reply in Bangladeshi Bangla script (বাংলা লিপি) — never Banglish.
+
 Example agent prompts:
 
 - "Use `listen` to hear my request, then answer me with `speak`."
+- "Use `listen_bangla` to hear me, then answer in Bangla script with `speak`."
 - "Start a hands-free turn: call `converse` with 'What should we work on?'"
-- "Read the last summary aloud with `speak`, voice `af_heart`, speed 1.05."
-- "Call `list_voices` and let me pick a different voice."
+- "Read the last summary aloud with `speak`."
+- "Call `list_voices` and let me pick a different English voice."
 
 ## Command Code (cmdc) setup
 
@@ -162,10 +185,11 @@ audio frames on this machine, so use MME/DirectSound/WASAPI devices.
 
 Start a new Command Code session (or restart the app) so it picks up the new
 server, then run `/mcp` to confirm the connection. The tools appear as
-`mcp__local-voice__listen`, `mcp__local-voice__speak`,
-`mcp__local-voice__converse`, and `mcp__local-voice__list_voices`. Command Code
-discovers and calls them from natural language, for example: "Call listen with
-a 10 second limit, then answer me with speak."
+`mcp__local-voice__listen`, `mcp__local-voice__listen_bangla`,
+`mcp__local-voice__speak`, `mcp__local-voice__converse`, and
+`mcp__local-voice__list_voices`. Command Code discovers and calls them from
+natural language, for example: "Call listen with a 10 second limit, then
+answer me with speak."
 
 ### Start talking: `/voice`
 
@@ -182,6 +206,26 @@ in 2-3 short lines, always `speak` those lines at speed 1.15, then listen
 again. Say "stop" to end it. You
 can also start without the shortcut by saying: "Use the local-voice MCP
 server: listen, answer me out loud, then listen again."
+
+### Start talking in Bangla: `/bn-voice`
+
+The Bangla sibling of `/voice`, installed at
+`~/.commandcode/commands/bn-voice.md` (canonical copy at
+`commands/bn-voice.md` in this repo). Type:
+
+```text
+/bn-voice
+```
+
+It runs the same hands-free loop with Bangla ears and mouth: `listen_bangla`
+for 20 seconds, answers in Bangladeshi Bangla script (বাংলা লিপি — never
+Banglish) in 2-3 short lines, always `speak` those lines (the server routes
+Bangla script to Piper bn_BD automatically), then listens again. Say
+"বিদায়" or "stop" to end it. Running `download_models.py` once fetches both
+Bangla models. The server loads the English models + Piper bn_BD once at
+startup and never touches the network; Bangla Whisper-medium loads lazily on
+the first `listen_bangla` call (its load peak can fail next to the resident
+English models on a tight machine) and then stays resident.
 
 If you use a different microphone or output, add `VOICE_MCP_INPUT_DEVICE` or
 `VOICE_MCP_OUTPUT_DEVICE` at add time or in the JSON. `test_audio.py` prints
@@ -328,6 +372,8 @@ Optional environment variables:
 | `VOICE_MCP_MODELS_DIR` | `./models` | Root model directory |
 | `VOICE_MCP_WHISPER_DIR` | auto | Whisper model directory |
 | `VOICE_MCP_KOKORO_DIR` | `./models/kokoro` | Kokoro + voices directory |
+| `VOICE_MCP_BANGLA_WHISPER_DIR` | `./models/bangla-asr-whisper-medium-live-ct2` | Bangla Whisper (CTranslate2 INT8) directory |
+| `VOICE_MCP_BANGLA_TTS_DIR` | `./models/bangla` | Piper bn_BD directory (`bn_BD-google-medium.onnx` + `.onnx.json`) |
 
 ### GPU
 

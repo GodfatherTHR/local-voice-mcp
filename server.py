@@ -1,15 +1,28 @@
 #!/usr/bin/env python3
-"""Local low-latency voice MCP server.
+"""Local low-latency bilingual voice MCP server.
 
-Exposes four tools over MCP stdio:
-    listen, speak, converse, list_voices
+Exposes five tools over MCP stdio:
+    listen, listen_bangla, speak, converse, list_voices
 
-Models:
-    * STT: Faster-Whisper Small, CTranslate2 INT8, CPU, 4 threads, Silero VAD
-    * TTS: Kokoro-82M ONNX INT8, ONNX Runtime CPU, 4 intra-op threads
+Models (all local, CPU-only, no PyTorch, no GPU):
+    * English STT: Faster-Whisper Small, CTranslate2 INT8, CPU, 4 threads,
+      Silero VAD
+    * Bangla STT: OmiKhan/bangla-asr-whisper-medium-live-ct2, CTranslate2
+      INT8, CPU, 4 threads, language="bn", beam_size=1; captured audio is
+      normalized to 16 kHz mono with librosa
+    * English TTS: NeuTTS Mini 1 (neuphonic/neutts-mini-1), GGUF on CPU,
+      streaming
+    * Bangla TTS: Piper bn_BD-google-medium (rhasspy/piper-voices), ONNX on
+      CPU; `speak` auto-routes any text containing Bangla script
+      ([\\u0980-\\u09FF]) to Piper and everything else to NeuTTS
 
 Everything is local and runs in memory. The server never writes model output
-audio to disk.
+audio to disk. Missing Bangla models never block the English paths: the
+Bangla loaders record an error and the English tools keep working. Piper
+bn_BD loads eagerly at startup; Bangla Whisper-medium loads lazily on the
+first listen_bangla call (its CTranslate2 load peak can bad-allocate next
+to the resident English models on a memory-tight machine) and then stays
+resident for the process lifetime.
 
 IMPORTANT: stdout is the MCP JSON-RPC transport. Nothing in this file may
 print to stdout. All diagnostics go to stderr, and library calls that might
@@ -67,11 +80,26 @@ warnings.filterwarnings(
 
 import anyio
 import numpy as np
-import onnxruntime as ort
 import sounddevice as sd
 from faster_whisper import WhisperModel
-from kokoro_onnx import Kokoro
 from mcp.server.fastmcp import FastMCP
+from neutts import NeuTTSMini
+
+# Bangla TTS/STT extras. Imported defensively: if piper-tts or librosa is not
+# installed, the Bangla loaders record the error and the English paths keep
+# working instead of the whole server failing to start. piper-tts 1.9 renamed
+# the import package to piper_tts (`import piper` still works with a
+# DeprecationWarning, which we do not want on stderr), so prefer piper_tts.
+try:
+    from piper_tts import PiperVoice, SynthesisConfig
+except Exception:  # noqa: BLE001 - Bangla TTS is optional at import time
+    PiperVoice = None  # type: ignore[assignment,misc]
+    SynthesisConfig = None  # type: ignore[assignment,misc]
+
+try:
+    import librosa
+except Exception:  # noqa: BLE001 - fall back to _resample_linear
+    librosa = None  # type: ignore[assignment]
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -91,37 +119,79 @@ elif (MODELS_DIR / "faster-whisper-small-int8" / "model.bin").is_file():
     WHISPER_DIR = MODELS_DIR / "faster-whisper-small-int8"
 else:
     WHISPER_DIR = MODELS_DIR / "faster-whisper-small"
-KOKORO_DIR = Path(
-    os.environ.get("VOICE_MCP_KOKORO_DIR", str(MODELS_DIR / "kokoro"))
-).expanduser()
-KOKORO_INT8_PATH = KOKORO_DIR / "kokoro-v1.0.int8.onnx"
-KOKORO_FP32_PATH = KOKORO_DIR / "kokoro-v1.0.onnx"
-VOICES_PATH = KOKORO_DIR / "voices-v1.0.bin"
 
 CPU_THREADS = max(1, min(8, int(os.environ.get("VOICE_MCP_CPU_THREADS", "4"))))
 WHISPER_BEAM_SIZE = max(1, min(5, int(os.environ.get("VOICE_MCP_BEAM_SIZE", "1"))))
 WHISPER_COMPUTE = os.environ.get("VOICE_MCP_WHISPER_COMPUTE", "int8").strip() or "int8"
 WHISPER_DEVICE = os.environ.get("VOICE_MCP_WHISPER_DEVICE", "cpu").strip() or "cpu"
-KOKORO_MODEL_ENV = os.environ.get("VOICE_MCP_KOKORO_MODEL", "").strip()
 INPUT_DEVICE_ENV = os.environ.get("VOICE_MCP_INPUT_DEVICE", "").strip()
 OUTPUT_DEVICE_ENV = os.environ.get("VOICE_MCP_OUTPUT_DEVICE", "").strip()
 
-DEFAULT_VOICE = "af_heart"
+# Bangla STT: OmiKhan/bangla-asr-whisper-medium-live-ct2 (CTranslate2 INT8).
+# Always CPU / int8 / 4 threads / language="bn" / beam_size=1, per the model
+# card; the beam is pinned to 1 regardless of VOICE_MCP_BEAM_SIZE. Downloaded
+# once by download_models.py into MODELS_DIR; never fetched at server startup.
+BANGLA_WHISPER_REPO = "OmiKhan/bangla-asr-whisper-medium-live-ct2"
+_BANGLA_WHISPER_ENV = os.environ.get("VOICE_MCP_BANGLA_WHISPER_DIR", "").strip()
+if _BANGLA_WHISPER_ENV:
+    BANGLA_WHISPER_DIR = Path(_BANGLA_WHISPER_ENV).expanduser()
+    if not BANGLA_WHISPER_DIR.is_absolute():
+        BANGLA_WHISPER_DIR = (PROJECT_ROOT / BANGLA_WHISPER_DIR).resolve()
+else:
+    BANGLA_WHISPER_DIR = MODELS_DIR / "bangla-asr-whisper-medium-live-ct2"
+BANGLA_WHISPER_BEAM_SIZE = 1
+
+# Bangla TTS: Piper voice bn_BD-google-medium (rhasspy/piper-voices,
+# bn/bn_BD/google/medium/). CPU ONNX via piper-tts; the .onnx.json config
+# must sit next to the weights. Downloaded once by download_models.py.
+BANGLA_TTS_REPO = "rhasspy/piper-voices"
+_BANGLA_TTS_ENV = os.environ.get("VOICE_MCP_BANGLA_TTS_DIR", "").strip()
+if _BANGLA_TTS_ENV:
+    BANGLA_TTS_DIR = Path(_BANGLA_TTS_ENV).expanduser()
+    if not BANGLA_TTS_DIR.is_absolute():
+        BANGLA_TTS_DIR = (PROJECT_ROOT / BANGLA_TTS_DIR).resolve()
+else:
+    BANGLA_TTS_DIR = MODELS_DIR / "bangla"
+BANGLA_TTS_MODEL = BANGLA_TTS_DIR / "bn_BD-google-medium.onnx"
+BANGLA_TTS_CONFIG = BANGLA_TTS_DIR / "bn_BD-google-medium.onnx.json"
+BANGLA_TTS_VOICE_ID = "bn_BD-google-medium"
+
+# NeuTTS Mini 1 (GGUF, CPU). The ~80 MB model files live in the standard
+# Hugging Face cache; override NEUTTS_MODEL_DIR to pin an explicit local
+# snapshot directory instead.
+NEUTTS_REPO = "neuphonic/neutts-mini-1"
+NEUTTS_MODEL_DIR = os.environ.get("NEUTTS_MODEL_DIR", "").strip() or None
+NEUTTS_TELEMETRY = os.environ.get("NEUTTS_TELEMETRY", "0").strip() or "0"
+DEFAULT_VOICE = os.environ.get("VOICE_MCP_DEFAULT_VOICE", "amelia").strip() or "amelia"
 SAMPLE_RATE_IN = 16_000
 FRAME_MS = 30
 MIN_SPEECH_SECONDS = 0.25
 
-# First letter of a Kokoro voice id selects its language for the espeak G2P.
+# NeuTTS voice -> language code for infer/infer_stream. Voices without an
+# entry default to English.
 _VOICE_LANGUAGES = {
-    "a": "en-us",
-    "b": "en-gb",
-    "e": "es",
-    "f": "fr-fr",
-    "h": "hi",
-    "i": "it",
-    "j": "ja",
-    "p": "pt-br",
-    "z": "cmn",
+    "amelia": "en",
+    "oscar": "en",
+    "jonas": "de",
+    "lucia": "es",
+    "camille": "fr",
+    "wei": "zh",
+    "lena": "de",
+    "felix": "de",
+    "carmen": "es",
+    "diego": "es",
+    "chloe": "fr",
+    "louis": "fr",
+    "giulia": "it",
+    "marco": "it",
+    "haruka": "ja",
+    "kenji": "ja",
+    "minji": "ko",
+    "junho": "ko",
+    "rafael": "pt",
+    "beatriz": "pt",
+    "mei": "zh",
+    "hao": "zh",
 }
 
 # ---------------------------------------------------------------------------
@@ -141,15 +211,9 @@ for _noisy_logger in (
     "httpx",
     "httpcore",
     "urllib3",
-    "phonemizer",
-    "espeakng_loader",
-    "kokoro_onnx",
-    "onnxruntime",
+    "neutts",
 ):
     logging.getLogger(_noisy_logger).setLevel(logging.WARNING)
-
-# ONNX Runtime's C++ logger: 0=verbose ... 4=fatal. 3 keeps real errors only.
-ort.set_default_logger_severity(3)
 
 
 def _quiet_stdout() -> Iterator[None]:
@@ -177,15 +241,27 @@ def _quiet_stdout() -> Iterator[None]:
 # ---------------------------------------------------------------------------
 @dataclass
 class AppState:
-    kokoro: Kokoro | None = None
+    tts: NeuTTSMini | None = None
     voices: tuple[str, ...] = ()
-    kokoro_model_path: Path | None = None
-    kokoro_sample_rate: int = 24_000
-    kokoro_error: BaseException | None = None
-    kokoro_ready: threading.Event = field(default_factory=threading.Event)
+    tts_sample_rate: int = 24_000
+    tts_error: BaseException | None = None
+    tts_ready: threading.Event = field(default_factory=threading.Event)
     whisper: WhisperModel | None = None
     whisper_error: BaseException | None = None
     whisper_ready: threading.Event = field(default_factory=threading.Event)
+    # Bangla models. Loaded once at startup alongside the English ones, but
+    # fully independent: a missing/broken Bangla model sets its error field
+    # and never blocks the English tools.
+    whisper_bn: WhisperModel | None = None
+    whisper_bn_error: BaseException | None = None
+    whisper_bn_ready: threading.Event = field(default_factory=threading.Event)
+    # Bangla Whisper loads lazily on first use (see _require_whisper_bn);
+    # this lock serializes that first load between concurrent callers.
+    whisper_bn_lock: threading.Lock = field(default_factory=threading.Lock)
+    piper_bn: PiperVoice | None = None
+    piper_bn_error: BaseException | None = None
+    piper_bn_ready: threading.Event = field(default_factory=threading.Event)
+    piper_bn_sample_rate: int = 22_050
 
 
 _state: AppState | None = None
@@ -200,17 +276,17 @@ def _require_state() -> AppState:
     return _state
 
 
-def _require_kokoro(state: AppState) -> tuple[Kokoro, tuple[str, ...]]:
-    if not state.kokoro_ready.is_set():
-        log.info("Waiting for Kokoro to finish loading...")
-        state.kokoro_ready.wait()
-    if state.kokoro_error is not None:
+def _require_tts(state: AppState) -> tuple[NeuTTSMini, tuple[str, ...]]:
+    if not state.tts_ready.is_set():
+        log.info("Waiting for NeuTTS to finish loading...")
+        state.tts_ready.wait()
+    if state.tts_error is not None:
         raise RuntimeError(
-            f"Kokoro failed to load: {state.kokoro_error}"
-        ) from state.kokoro_error
-    if state.kokoro is None:
-        raise RuntimeError("Kokoro is not available")
-    return state.kokoro, state.voices
+            f"NeuTTS failed to load: {state.tts_error}"
+        ) from state.tts_error
+    if state.tts is None:
+        raise RuntimeError("NeuTTS is not available")
+    return state.tts, state.voices
 
 
 def _require_whisper(state: AppState) -> WhisperModel:
@@ -226,115 +302,138 @@ def _require_whisper(state: AppState) -> WhisperModel:
     return state.whisper
 
 
+def _require_whisper_bn(state: AppState) -> WhisperModel:
+    """Return the Bangla Whisper model, loading it on first use.
+
+    Bangla Whisper-medium (~816 MB INT8) is lazy-loaded instead of eager at
+    startup: its CTranslate2 load peak can bad-allocate when the English
+    models are already resident on a memory-tight machine (observed on the
+    target box: ~27/30 GB system commit in use). Loading on first
+    `listen_bangla` call — then keeping it resident for the process
+    lifetime — keeps English startup fast and lets the load succeed
+    whenever the machine has headroom. A failed load is cached in
+    `whisper_bn_error` and re-raised immediately on later calls; clear it
+    only by restarting the server. Caller should already hold _audio_lock
+    (the tool impls do), and `whisper_bn_lock` serializes first-load races.
+    """
+    if state.whisper_bn is not None:
+        return state.whisper_bn
+    if state.whisper_bn_error is not None:
+        raise RuntimeError(
+            f"Bangla Whisper failed to load: {state.whisper_bn_error}"
+        ) from state.whisper_bn_error
+    with state.whisper_bn_lock:
+        if state.whisper_bn is not None:
+            return state.whisper_bn
+        if state.whisper_bn_error is not None:
+            raise RuntimeError(
+                f"Bangla Whisper failed to load: {state.whisper_bn_error}"
+            ) from state.whisper_bn_error
+        _load_whisper_bn_into(state)
+        # _load_whisper_bn_into always sets whisper_bn_ready; normalize the
+        # error state for callers that check the fields directly.
+        state.whisper_bn_ready.set()
+    if state.whisper_bn_error is not None:
+        raise RuntimeError(
+            f"Bangla Whisper failed to load: {state.whisper_bn_error}"
+        ) from state.whisper_bn_error
+    if state.whisper_bn is None:
+        raise RuntimeError("Bangla Whisper is not available")
+    return state.whisper_bn
+
+
+def _require_piper_bn(state: AppState) -> PiperVoice:
+    if not state.piper_bn_ready.is_set():
+        log.info("Waiting for Piper bn_BD to finish loading...")
+        state.piper_bn_ready.wait()
+    if state.piper_bn_error is not None:
+        raise RuntimeError(
+            f"Piper bn_BD failed to load: {state.piper_bn_error}"
+        ) from state.piper_bn_error
+    if state.piper_bn is None:
+        raise RuntimeError("Piper bn_BD is not available")
+    return state.piper_bn
+
+
 def _missing_model_error() -> RuntimeError:
     return RuntimeError(
         "Local voice models were not found.\n"
         f"  Whisper: {WHISPER_DIR / 'model.bin'}\n"
-        f"  Kokoro:  {KOKORO_FP32_PATH} (or {KOKORO_INT8_PATH})\n"
-        f"  Voices:  {VOICES_PATH}\n"
+        f"  NeuTTS:  Hugging Face repo {NEUTTS_REPO!r} (GGUF files, cached "
+        "under ~/.cache/huggingface or $HF_HOME; set NEUTTS_MODEL_DIR to "
+        "pin a local snapshot)\n"
         "Run download_models.py with this project's Python before starting "
         "the server."
     )
 
 
-def _select_kokoro_model() -> Path:
-    """Pick the Kokoro graph to load.
-
-    On the target i3-10100 (AVX2, no VNNI), the fp32 graph is dramatically
-    faster than the INT8 QDQ graph: ~0.48 RTF versus ~4.0 RTF for the same
-    audio. The fp32 graph still keeps total process memory under 1.5 GB. The
-    INT8 graph remains supported through VOICE_MCP_KOKORO_MODEL.
-    """
-    if KOKORO_MODEL_ENV:
-        candidate = Path(KOKORO_MODEL_ENV).expanduser()
-        if not candidate.is_absolute():
-            candidate = (PROJECT_ROOT / candidate).resolve()
-        if not candidate.is_file():
-            raise RuntimeError(
-                f"VOICE_MCP_KOKORO_MODEL points to a missing file: {candidate}"
-            )
-        return candidate
-    if KOKORO_FP32_PATH.is_file():
-        return KOKORO_FP32_PATH
-    if KOKORO_INT8_PATH.is_file():
-        return KOKORO_INT8_PATH
-    raise _missing_model_error()
-
-
-def _make_kokoro_session(model_path: Path) -> ort.InferenceSession:
-    options = ort.SessionOptions()
-    options.intra_op_num_threads = CPU_THREADS
-    options.inter_op_num_threads = 1
-    options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-    options.log_severity_level = 3
-    return ort.InferenceSession(
-        str(model_path),
-        sess_options=options,
-        providers=["CPUExecutionProvider"],
+def _missing_bangla_whisper_error() -> RuntimeError:
+    return RuntimeError(
+        "Bangla Whisper model was not found.\n"
+        f"  Expected: {BANGLA_WHISPER_DIR / 'model.bin'}\n"
+        f"  Source repo: {BANGLA_WHISPER_REPO!r} (CTranslate2 INT8)\n"
+        "Run download_models.py with this project's Python to fetch it "
+        "(or set VOICE_MCP_BANGLA_WHISPER_DIR). English listen still works."
     )
 
 
-def _load_kokoro(model_path: Path) -> Kokoro:
-    session = _make_kokoro_session(model_path)
-    # Kokoro.from_session reads the path from a private attribute that its own
-    # create_session() sets. We construct the session ourselves to cap ONNX
-    # Runtime's thread count, so provide the same attribute.
-    try:
-        session._model_path = str(model_path)  # type: ignore[attr-defined]
-        return Kokoro.from_session(session, str(VOICES_PATH))
-    except AttributeError:
-        # Fallback for a future version that hides the attribute: use the
-        # same private initializer the public constructor uses.
-        kokoro = Kokoro.__new__(Kokoro)
-        kokoro._setup(
-            session=session,
-            model_path=str(model_path),
-            voices_path=str(VOICES_PATH),
-            espeak_config=None,
-            vocab_config=None,
-        )
-        return kokoro
+def _missing_bangla_tts_error() -> RuntimeError:
+    return RuntimeError(
+        "Bangla Piper voice was not found.\n"
+        f"  Model:  {BANGLA_TTS_MODEL}\n"
+        f"  Config: {BANGLA_TTS_CONFIG}\n"
+        f"  Source: Hugging Face repo {BANGLA_TTS_REPO!r} under "
+        "bn/bn_BD/google/medium/\n"
+        "Run download_models.py with this project's Python to fetch both "
+        "files (or set VOICE_MCP_BANGLA_TTS_DIR). English speak still works."
+    )
 
 
 def _warm_up_tts(state: AppState) -> None:
-    if state.kokoro is None:
+    if state.tts is None:
         return
     started = time.perf_counter()
     voice = DEFAULT_VOICE if DEFAULT_VOICE in state.voices else state.voices[0]
     try:
-        state.kokoro.create(
+        state.tts.infer(
             "Hello, this is a warm-up.",
-            voice=voice,
-            speed=1.0,
-            lang=_voice_language(voice),
+            speaker=voice,
+            language=_voice_language(voice),
         )
     except Exception:
-        log.warning("Kokoro warm-up failed; TTS may still work", exc_info=True)
+        log.warning("NeuTTS warm-up failed; TTS may still work", exc_info=True)
     log.info("TTS warm-up finished in %.2fs", time.perf_counter() - started)
 
 
-def _load_kokoro_into(state: AppState) -> None:
-    if not VOICES_PATH.is_file():
-        raise _missing_model_error()
-    kokoro_model_path = _select_kokoro_model()
-
-    log.info("Loading Kokoro-82M (%s)...", kokoro_model_path.name)
-    started = time.perf_counter()
-    kokoro = _load_kokoro(kokoro_model_path)
-    voices = tuple(kokoro.get_voices())
-    if not voices:
-        raise RuntimeError("Kokoro voice pack is empty")
+def _load_neutts_into(state: AppState) -> None:
     log.info(
-        "Kokoro loaded in %.1fs (%d voices)",
+        "Loading NeuTTS Mini 1 (%s, threads=%d)...",
+        NEUTTS_REPO,
+        CPU_THREADS,
+    )
+    started = time.perf_counter()
+    kwargs: dict[str, object] = {
+        "n_threads": CPU_THREADS,
+        "telemetry": NEUTTS_TELEMETRY != "0",
+    }
+    if NEUTTS_MODEL_DIR:
+        kwargs["backbone_repo"] = NEUTTS_MODEL_DIR
+    tts = NeuTTSMini(**kwargs)  # type: ignore[arg-type]
+    voices = tuple(getattr(tts, "SPEAKERS", None) or NeuTTSMini.SPEAKERS)
+    if not voices:
+        raise RuntimeError("NeuTTS voice list is empty")
+    sample_rate = int(getattr(tts, "sample_rate", 24_000) or 24_000)
+    log.info(
+        "NeuTTS loaded in %.1fs (%d voices, %s Hz)",
         time.perf_counter() - started,
         len(voices),
+        sample_rate,
     )
-    state.kokoro = kokoro
+    state.tts = tts
     state.voices = voices
-    state.kokoro_model_path = kokoro_model_path
+    state.tts_sample_rate = sample_rate
     _warm_up_tts(state)
-    log.info("Kokoro is ready")
+    log.info("NeuTTS is ready")
 
 
 def _warm_up_stt(state: AppState) -> None:
@@ -344,21 +443,20 @@ def _warm_up_stt(state: AppState) -> None:
     # No _audio_lock here: a waiting `listen` holds that lock while it waits
     # for whisper_ready, and this thread sets that event.
     try:
-        if state.kokoro is not None and state.voices:
+        if state.tts is not None and state.voices:
             voice = (
                 DEFAULT_VOICE
                 if DEFAULT_VOICE in state.voices
                 else state.voices[0]
             )
-            warm_audio, warm_rate = state.kokoro.create(
+            warm_audio = state.tts.infer(
                 "Hello, this is a warm-up.",
-                voice=voice,
-                speed=1.0,
-                lang=_voice_language(voice),
+                speaker=voice,
+                language=_voice_language(voice),
             )
             stt_audio = _resample_linear(
                 np.asarray(warm_audio, dtype=np.float32),
-                warm_rate,
+                state.tts_sample_rate,
                 SAMPLE_RATE_IN,
             )
         else:
@@ -412,15 +510,132 @@ def _load_whisper_into(state: AppState) -> None:
         state.whisper_ready.set()
 
 
+def _warm_up_bangla_tts(state: AppState) -> None:
+    if state.piper_bn is None or SynthesisConfig is None:
+        return
+    started = time.perf_counter()
+    try:
+        for _chunk in state.piper_bn.synthesize(
+            "হ্যালো, এটি একটি ওয়ার্ম-আপ।",
+            syn_config=SynthesisConfig(speaker_id=0),
+        ):
+            pass
+    except Exception:
+        log.warning("Piper bn_BD warm-up failed; TTS may still work", exc_info=True)
+    log.info("Piper bn_BD warm-up finished in %.2fs", time.perf_counter() - started)
+
+
+def _warm_up_bangla_stt(state: AppState) -> None:
+    if state.whisper_bn is None:
+        return
+    started = time.perf_counter()
+    try:
+        warm_audio = _to_16k_mono(
+            np.zeros(SAMPLE_RATE_IN * 2, dtype=np.float32), SAMPLE_RATE_IN
+        )
+        segments, _info = state.whisper_bn.transcribe(
+            warm_audio,
+            language="bn",
+            beam_size=BANGLA_WHISPER_BEAM_SIZE,
+            vad_filter=True,
+            condition_on_previous_text=False,
+            without_timestamps=True,
+        )
+        list(segments)
+    except Exception:
+        log.warning("Bangla Whisper warm-up failed", exc_info=True)
+    log.info("Bangla STT warm-up finished in %.2fs", time.perf_counter() - started)
+
+
+def _load_whisper_bn_into(state: AppState) -> None:
+    """Load Bangla Whisper once, in the background, then release callers."""
+    try:
+        with _quiet_stdout():
+            if not (BANGLA_WHISPER_DIR / "model.bin").is_file():
+                raise _missing_bangla_whisper_error()
+            log.info(
+                "Loading Bangla Faster-Whisper (%s, cpu/int8, threads=4, "
+                "beam=%d)...",
+                BANGLA_WHISPER_DIR,
+                BANGLA_WHISPER_BEAM_SIZE,
+            )
+            started = time.perf_counter()
+            whisper_bn = WhisperModel(
+                str(BANGLA_WHISPER_DIR),
+                device="cpu",
+                compute_type="int8",
+                cpu_threads=4,
+                num_workers=1,
+                local_files_only=True,
+            )
+            log.info(
+                "Bangla Faster-Whisper loaded in %.1fs",
+                time.perf_counter() - started,
+            )
+            state.whisper_bn = whisper_bn
+            _warm_up_bangla_stt(state)
+            log.info("Bangla Whisper is ready")
+    except Exception as error:
+        state.whisper_bn_error = error
+        log.exception(
+            "Bangla Whisper failed to load; listen_bangla will fail "
+            "(English listen is unaffected)"
+        )
+    finally:
+        state.whisper_bn_ready.set()
+
+
+def _load_piper_bn_into(state: AppState) -> None:
+    """Load Piper bn_BD once, in the background, then release callers."""
+    try:
+        with _quiet_stdout():
+            if PiperVoice is None:
+                raise RuntimeError(
+                    "piper-tts is not installed. Run: "
+                    "python -m pip install -r requirements.txt"
+                )
+            if not BANGLA_TTS_MODEL.is_file() or not BANGLA_TTS_CONFIG.is_file():
+                raise _missing_bangla_tts_error()
+            log.info("Loading Piper bn_BD (%s, CPU)...", BANGLA_TTS_MODEL)
+            started = time.perf_counter()
+            voice = PiperVoice.load(
+                str(BANGLA_TTS_MODEL),
+                config_path=str(BANGLA_TTS_CONFIG),
+                use_cuda=False,
+            )
+            sample_rate = int(getattr(voice.config, "sample_rate", 0) or 0)
+            if sample_rate <= 0:
+                raise RuntimeError(
+                    f"Piper bn_BD config has invalid sample_rate: {sample_rate}"
+                )
+            log.info(
+                "Piper bn_BD loaded in %.1fs (%s Hz)",
+                time.perf_counter() - started,
+                sample_rate,
+            )
+            state.piper_bn = voice
+            state.piper_bn_sample_rate = sample_rate
+            _warm_up_bangla_tts(state)
+            log.info("Piper bn_BD is ready")
+    except Exception as error:
+        state.piper_bn_error = error
+        log.exception(
+            "Piper bn_BD failed to load; Bangla speak will fail "
+            "(English speak is unaffected)"
+        )
+    finally:
+        state.piper_bn_ready.set()
+
+
 def _load_models_background(state: AppState) -> None:
     try:
         with _quiet_stdout():
-            _load_kokoro_into(state)
+            _load_neutts_into(state)
     except Exception as error:
-        state.kokoro_error = error
-        log.exception("Kokoro failed to load; speak/list_voices will fail")
+        state.tts_error = error
+        log.exception("NeuTTS failed to load; speak/list_voices will fail")
     finally:
-        state.kokoro_ready.set()
+        state.tts_ready.set()
 
     try:
         with _quiet_stdout():
@@ -431,17 +646,53 @@ def _load_models_background(state: AppState) -> None:
     finally:
         state.whisper_ready.set()
 
+    # Piper bn_BD is small and loads eagerly here. Bangla Whisper-medium is
+    # deliberately NOT loaded at startup (see _require_whisper_bn); it loads
+    # lazily on the first listen_bangla call.
+    try:
+        with _quiet_stdout():
+            _load_piper_bn_into(state)
+    except Exception as error:
+        state.piper_bn_error = error
+        log.exception("Piper bn_BD loader crashed; Bangla speak will fail")
+    finally:
+        state.piper_bn_ready.set()
+
 
 def load_models() -> AppState:
-    """Load both models synchronously (used by test_audio.py)."""
+    """Load all models synchronously (used by test_audio.py).
+
+    English failures raise (they are required). Bangla failures only record
+    their error fields and log a warning, so the English test path still
+    runs when the Bangla weights have not been downloaded yet.
+    """
     state = AppState()
-    _load_kokoro_into(state)
-    state.kokoro_ready.set()
+    _load_neutts_into(state)
+    state.tts_ready.set()
     _load_whisper_into(state)
     if state.whisper_error is not None:
         raise RuntimeError(
             f"Whisper failed to load: {state.whisper_error}"
         ) from state.whisper_error
+    # Bangla Whisper is lazy in the server; trigger its first-use load here
+    # so test_audio.py sees the same failures/warnings. Failure only warns.
+    try:
+        _require_whisper_bn(state)
+    except Exception:
+        pass  # recorded in state.whisper_bn_error; warned about below
+    _load_piper_bn_into(state)
+    if state.whisper_bn_error is not None:
+        log.warning(
+            "Bangla Whisper not loaded (%s); listen_bangla/tests need "
+            "download_models.py",
+            state.whisper_bn_error,
+        )
+    if state.piper_bn_error is not None:
+        log.warning(
+            "Piper bn_BD not loaded (%s); Bangla speak needs "
+            "download_models.py",
+            state.piper_bn_error,
+        )
     return state
 
 
@@ -491,6 +742,7 @@ _EMOJI_RE = re.compile(
     "]+"
 )
 _ESCAPED_MARKDOWN_RE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!])")
+_BANGLA_RE = re.compile(r"[\u0980-\u09FF]")
 
 _MARKDOWN_ENTITIES = {
     "&amp;": " and ",
@@ -542,10 +794,14 @@ def clean_markdown(text: str) -> str:
 
 
 def _split_for_speech(text: str, max_chars: int = 300) -> list[str]:
-    """Split prose into sentence-sized synthesis chunks."""
+    """Split prose into sentence-sized synthesis chunks.
+
+    The sentence class includes the Bangla danda (।, U+0964) so Bangla
+    replies chunk on sentence boundaries like English ones do.
+    """
     sentences = [
         part.strip()
-        for part in re.split(r"(?<=[.!?])\s+", text)
+        for part in re.split(r"(?<=[.!?\u0964])\s+", text)
         if part.strip()
     ]
     chunks: list[str] = []
@@ -564,8 +820,12 @@ def _split_for_speech(text: str, max_chars: int = 300) -> list[str]:
 
 
 def _voice_language(voice: str) -> str:
-    prefix = voice.split("_", 1)[0].lower()
-    return _VOICE_LANGUAGES.get(prefix[:1], "en-us") if prefix else "en-us"
+    return _VOICE_LANGUAGES.get((voice or "").strip().lower(), "en")
+
+
+def _is_bangla(text: str) -> bool:
+    """True when the text contains any Bangla-script character."""
+    return bool(_BANGLA_RE.search(text or ""))
 
 
 # ---------------------------------------------------------------------------
@@ -583,6 +843,39 @@ def _resample_linear(
     )
     return np.interp(target_positions, source_positions, samples).astype(
         np.float32
+    )
+
+
+def _to_16k_mono(samples: np.ndarray, source_rate: int) -> np.ndarray:
+    """Normalize audio to 16 kHz mono float32 for the Bangla STT model.
+
+    Uses librosa's resampler (soxr) when available so the Bangla path meets
+    the "load 16 kHz mono via librosa" requirement; falls back to the linear
+    resampler above when librosa is missing or the rate is already 16 kHz
+    (the normal mic-capture path, where _capture_speech already returns
+    16 kHz mono).
+    """
+    audio = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if source_rate == SAMPLE_RATE_IN or audio.size <= 1:
+        return np.ascontiguousarray(audio, dtype=np.float32)
+    if librosa is not None:
+        try:
+            with _quiet_stdout():
+                resampled = librosa.resample(
+                    y=audio,
+                    orig_sr=int(source_rate),
+                    target_sr=SAMPLE_RATE_IN,
+                )
+            return np.ascontiguousarray(
+                np.asarray(resampled, dtype=np.float32).reshape(-1)
+            )
+        except Exception:
+            log.warning(
+                "librosa resample failed; falling back to linear resample",
+                exc_info=True,
+            )
+    return np.ascontiguousarray(
+        _resample_linear(audio, int(source_rate), SAMPLE_RATE_IN)
     )
 
 
@@ -794,16 +1087,101 @@ def _play_audio(samples: np.ndarray, sample_rate: int) -> None:
 # Core tool implementations (blocking; run in worker threads by the tools)
 # ---------------------------------------------------------------------------
 def _synthesize(
-    state: AppState, text: str, voice: str, speed: float
+    state: AppState, text: str, voice: str, speed: float = 1.0
 ) -> tuple[np.ndarray, int]:
-    kokoro, _ = _require_kokoro(state)
-    audio, sample_rate = kokoro.create(
+    """Synthesize one chunk and return (float32 mono audio, sample rate).
+
+    Kept for callers (tests, warm-ups) that want a complete waveform.
+    `speed` is accepted for API compatibility; NeuTTS has no speaking-rate
+    control, so it is graded by playback-rate adjustment in `_speak_impl`.
+    """
+    tts, _ = _require_tts(state)
+    audio = tts.infer(
         text,
-        voice=voice,
-        speed=speed,
-        lang=_voice_language(voice),
+        speaker=voice,
+        language=_voice_language(voice),
     )
-    return np.asarray(audio, dtype=np.float32), int(sample_rate)
+    return (
+        np.asarray(audio, dtype=np.float32).reshape(-1),
+        state.tts_sample_rate,
+    )
+
+
+def _synthesize_bangla(
+    state: AppState, text: str
+) -> tuple[np.ndarray, int]:
+    """Synthesize Bangla text with Piper bn_BD as one complete waveform.
+
+    Used by warm-ups and tests; `speak` streams chunk-by-chunk instead.
+    """
+    voice = _require_piper_bn(state)
+    if SynthesisConfig is None:
+        raise RuntimeError("piper-tts SynthesisConfig is not available")
+    parts: list[np.ndarray] = []
+    for chunk in voice.synthesize(
+        text, syn_config=SynthesisConfig(speaker_id=0)
+    ):
+        samples = np.asarray(chunk.audio_float_array, dtype=np.float32).reshape(-1)
+        if samples.size:
+            parts.append(samples)
+    if not parts:
+        return np.zeros(0, dtype=np.float32), state.piper_bn_sample_rate
+    return np.concatenate(parts), state.piper_bn_sample_rate
+
+
+def _speak_bangla_impl(state: AppState, cleaned: str, speed: float) -> str:
+    """Speak already-cleaned Bangla text with Piper bn_BD (speaker 0).
+
+    Caller holds _audio_lock and has validated `speed`. The NeuTTS `voice`
+    argument does not apply here: bn_BD-google-medium has a single voice,
+    addressed with SynthesisConfig(speaker_id=0).
+    """
+    if SynthesisConfig is None:
+        raise RuntimeError("piper-tts SynthesisConfig is not available")
+    voice = _require_piper_bn(state)
+    chunks = _split_for_speech(cleaned)
+    log.info(
+        "Speaking Bangla %d characters in %d chunk(s) with Piper %s "
+        "(speaker_id=0, speed %.2fx via playback rate)",
+        len(cleaned),
+        len(chunks),
+        BANGLA_TTS_VOICE_ID,
+        speed,
+    )
+
+    sample_rate = state.piper_bn_sample_rate
+    syn_config = SynthesisConfig(speaker_id=0)
+    output_device = _output_device()
+
+    with sd.OutputStream(
+        samplerate=sample_rate,
+        channels=1,
+        dtype="float32",
+        device=output_device,
+    ) as stream:
+        for index, chunk_text in enumerate(chunks, start=1):
+            started = time.perf_counter()
+            samples = 0
+            for audio_chunk in voice.synthesize(
+                chunk_text, syn_config=syn_config
+            ):
+                data = np.asarray(
+                    audio_chunk.audio_float_array, dtype=np.float32
+                ).reshape(-1)
+                if data.size == 0:
+                    continue
+                if speed != 1.0:
+                    data = _resample_linear(data, sample_rate, sample_rate / speed)
+                stream.write(data)
+                samples += data.size
+            log.info(
+                "Bangla chunk %d/%d: %.2fs audio streamed in %.2fs",
+                index,
+                len(chunks),
+                samples / sample_rate,
+                time.perf_counter() - started,
+            )
+    return "Spoken successfully."
 
 
 def _speak_impl(state: AppState, text: str, voice: str, speed: float) -> str:
@@ -812,79 +1190,72 @@ def _speak_impl(state: AppState, text: str, voice: str, speed: float) -> str:
         if not cleaned:
             return "Nothing to speak."
 
-        _, voices = _require_kokoro(state)
+        try:
+            speed_value = float(speed)
+        except (TypeError, ValueError) as error:
+            raise ValueError("speed must be a number between 0.5 and 2.0") from error
+        if not 0.5 <= speed_value <= 2.0:
+            raise ValueError("speed must be between 0.5 and 2.0")
+
+        # Bangla script routes to Piper bn_BD regardless of the NeuTTS voice
+        # argument, so a Bangla reply never needs a voice id to succeed.
+        if _is_bangla(cleaned):
+            return _speak_bangla_impl(state, cleaned, speed_value)
+
+        tts, voices = _require_tts(state)
         voice = (voice or DEFAULT_VOICE).strip()
         if voice not in voices:
             available = ", ".join(voices)
             raise ValueError(
                 f"Unknown voice {voice!r}. Available voices: {available}"
             )
-        try:
-            speed = float(speed)
-        except (TypeError, ValueError) as error:
-            raise ValueError("speed must be a number between 0.5 and 2.0") from error
-        if not 0.5 <= speed <= 2.0:
-            raise ValueError("speed must be between 0.5 and 2.0")
+        speed = speed_value
 
         chunks = _split_for_speech(cleaned)
         log.info(
-            "Speaking %d characters in %d chunk(s) with %s at %.2fx",
+            "Speaking %d characters in %d chunk(s) with %s (speed %.2fx "
+            "via playback rate)",
             len(cleaned),
             len(chunks),
             voice,
             speed,
         )
 
-        # Synthesize the next sentence while the current one is playing. This
-        # keeps time-to-first-audio the same but removes most of the synth time
-        # from the total for multi-sentence replies.
-        pipelined: queue.Queue[
-            tuple[int, np.ndarray, int, float] | BaseException | None
-        ] = queue.Queue()
+        sample_rate = state.tts_sample_rate
+        language = _voice_language(voice)
+        output_device = _output_device()
 
-        def _synthesis_worker() -> None:
-            try:
-                for chunk_index, chunk in enumerate(chunks, start=1):
-                    started = time.perf_counter()
-                    audio, sample_rate = _synthesize(
-                        state, chunk, voice, speed
-                    )
-                    pipelined.put(
-                        (
-                            chunk_index,
-                            audio,
-                            sample_rate,
-                            time.perf_counter() - started,
-                        )
-                    )
-            except BaseException as error:  # surface worker failures
-                pipelined.put(error)
-            finally:
-                pipelined.put(None)
-
-        worker = threading.Thread(
-            target=_synthesis_worker,
-            name="tts-synthesizer",
-            daemon=True,
-        )
-        worker.start()
-        while True:
-            item = pipelined.get()
-            if item is None:
-                break
-            if isinstance(item, BaseException):
-                raise item
-            index, audio, sample_rate, synthesis_seconds = item
-            audio_seconds = audio.size / sample_rate if sample_rate else 0.0
-            log.info(
-                "Chunk %d/%d ready: %.2fs audio synthesized in %.2fs; playing",
-                index,
-                len(chunks),
-                audio_seconds,
-                synthesis_seconds,
-            )
-            _play_audio(audio, sample_rate)
-        worker.join(timeout=1.0)
+        # Stream each sentence straight to the speaker as NeuTTS produces it:
+        # audio starts playing while the rest of the sentence is still being
+        # made. `speed` is applied by declaring a playback rate offset by
+        # that factor (same output rate, shifted pitch - acceptable for a
+        # small on-device model).
+        with sd.OutputStream(
+            samplerate=sample_rate,
+            channels=1,
+            dtype="float32",
+            device=output_device,
+        ) as stream:
+            for index, chunk_text in enumerate(chunks, start=1):
+                started = time.perf_counter()
+                samples = 0
+                for audio_chunk in tts.infer_stream(
+                    chunk_text, speaker=voice, language=language
+                ):
+                    data = np.asarray(audio_chunk, dtype=np.float32).reshape(-1)
+                    if data.size == 0:
+                        continue
+                    if speed != 1.0:
+                        data = _resample_linear(data, sample_rate, sample_rate / speed)
+                    stream.write(data)
+                    samples += data.size
+                log.info(
+                    "Chunk %d/%d: %.2fs audio streamed in %.2fs",
+                    index,
+                    len(chunks),
+                    samples / sample_rate,
+                    time.perf_counter() - started,
+                )
         return "Spoken successfully."
 
 
@@ -919,17 +1290,33 @@ def _listen_impl(
         if language == "":
             language = None
 
-        whisper = _require_whisper(state)
         transcription_started = time.perf_counter()
-        segments, info = whisper.transcribe(
-            audio,
-            language=language,
-            beam_size=WHISPER_BEAM_SIZE,
-            vad_filter=True,
-            condition_on_previous_text=False,
-            temperature=0.0,
-            without_timestamps=True,
-        )
+        if language is not None and language.lower() == "bn":
+            # Bangla path: dedicated bn-tuned model, pinned language/beam,
+            # 16 kHz mono normalized via librosa (_capture_speech already
+            # returns 16 kHz mono, so this is normally a no-op copy).
+            audio_bn = _to_16k_mono(audio, SAMPLE_RATE_IN)
+            whisper_bn = _require_whisper_bn(state)
+            segments, info = whisper_bn.transcribe(
+                audio_bn,
+                language="bn",
+                beam_size=BANGLA_WHISPER_BEAM_SIZE,
+                vad_filter=True,
+                condition_on_previous_text=False,
+                temperature=0.0,
+                without_timestamps=True,
+            )
+        else:
+            whisper = _require_whisper(state)
+            segments, info = whisper.transcribe(
+                audio,
+                language=language,
+                beam_size=WHISPER_BEAM_SIZE,
+                vad_filter=True,
+                condition_on_previous_text=False,
+                temperature=0.0,
+                without_timestamps=True,
+            )
         text = " ".join(
             segment.text.strip() for segment in segments if segment.text.strip()
         ).strip()
@@ -952,6 +1339,7 @@ def _converse_impl(
     prompt_to_speak: str,
     voice: str,
     max_listen_seconds: int,
+    language: str | None = None,
 ) -> str:
     with _audio_lock, _quiet_stdout():
         response = _speak_impl(state, prompt_to_speak, voice, 1.0)
@@ -959,7 +1347,7 @@ def _converse_impl(
             return "[No speech detected]"
         # Let the speaker output and room echo decay before opening the mic.
         time.sleep(0.3)
-        return _listen_impl(state, max_listen_seconds, 1.5, None)
+        return _listen_impl(state, max_listen_seconds, 1.5, language)
 
 
 # ---------------------------------------------------------------------------
@@ -968,9 +1356,15 @@ def _converse_impl(
 mcp = FastMCP(
     "local-voice",
     instructions=(
-        "Local speech tools. Use listen to capture the user's spoken input, "
+        "Local bilingual speech tools (English + Bangla), CPU-only. Use "
+        "listen to capture spoken input, listen_bangla for Bangla speech, "
         "speak to read a reply aloud, and converse for a single spoken "
-        "prompt-and-reply turn. All audio stays on this machine."
+        "prompt-and-reply turn. Speak auto-detects Bangla script "
+        "([\\u0980-\\u09FF]): Bangla text is spoken with Piper bn_BD, all "
+        "other text with English NeuTTS. Language rule: whenever the user "
+        "speaks Bangla, reply in Bangladeshi Bangla script (বাংলা লিপি) — "
+        "never Banglish / Roman Bangla — and keep spoken replies to 2-3 "
+        "short lines. All audio stays on this machine."
     ),
     lifespan=lifespan,
 )
@@ -986,7 +1380,9 @@ async def listen(
 
     Recording starts at 16 kHz mono, waits for speech onset, and stops after
     silence_timeout seconds of silence or at max_duration_seconds. Set
-    language to an ISO code such as "en" to skip auto-detection.
+    language to an ISO code such as "en" to skip auto-detection; set
+    language="bn" to transcribe with the Bangla model (same as
+    listen_bangla).
 
     Returns "[No speech detected]" when nothing was said.
     """
@@ -1003,17 +1399,50 @@ async def listen(
 
 
 @mcp.tool()
+async def listen_bangla(
+    max_duration_seconds: int = 20,
+    silence_timeout: float = 1.2,
+) -> str:
+    """Record from the default microphone and transcribe Bangla speech.
+
+    Uses the dedicated Bangla Whisper model
+    (OmiKhan/bangla-asr-whisper-medium-live-ct2, CTranslate2 INT8 on CPU,
+    language="bn", beam_size=1) on 16 kHz mono audio normalized with
+    librosa. Recording waits for speech onset and stops after
+    silence_timeout seconds of silence or at max_duration_seconds.
+
+    Returns "[No speech detected]" when nothing was said.
+    """
+    state = _require_state()
+    return await anyio.to_thread.run_sync(
+        functools.partial(
+            _listen_impl,
+            state,
+            max_duration_seconds,
+            silence_timeout,
+            "bn",
+        )
+    )
+
+
+@mcp.tool()
 async def speak(
     text: str,
-    voice: str = "af_heart",
+    voice: str = DEFAULT_VOICE,
     speed: float = 1.0,
 ) -> str:
     """Read text aloud through the default speakers.
 
     Markdown is cleaned first. Long text is split into sentence-sized chunks
-    that are synthesized and played sequentially, then the call blocks until
-    playback finishes. voice is a Kokoro voice id from list_voices; speed is
-    0.5 to 2.0.
+    that are streamed to the speaker as they are synthesized, then the call
+    blocks until playback finishes. voice is a NeuTTS voice id from
+    list_voices; speed is 0.5 to 2.0 (applied by playback-rate adjustment,
+    so pitch shifts slightly with speed).
+
+    Language routing is automatic: if the text contains any Bangla-script
+    character ([\\u0980-\\u09FF]) it is spoken with Piper bn_BD
+    (bn_BD-google-medium, speaker_id=0) and the voice argument is ignored;
+    otherwise it is spoken with the NeuTTS voice named by `voice`.
     """
     state = _require_state()
     return await anyio.to_thread.run_sync(
@@ -1024,10 +1453,15 @@ async def speak(
 @mcp.tool()
 async def converse(
     prompt_to_speak: str,
-    voice: str = "af_heart",
+    voice: str = DEFAULT_VOICE,
     max_listen_seconds: int = 15,
+    language: str | None = None,
 ) -> str:
     """Speak a prompt, pause briefly for echo to decay, then listen once.
+
+    The prompt follows the same language routing as `speak` (Bangla script
+    -> Piper bn_BD). Set language="bn" to transcribe the reply with the
+    Bangla model; the default None auto-detects with the English model.
 
     Returns the user's transcribed spoken reply, or "[No speech detected]".
     This is the convenience tool for a full hands-free turn.
@@ -1040,15 +1474,16 @@ async def converse(
             prompt_to_speak,
             voice,
             max_listen_seconds,
+            language,
         )
     )
 
 
 @mcp.tool()
 async def list_voices() -> list[str]:
-    """Return the Kokoro voice ids available in the loaded voice pack."""
+    """Return the NeuTTS voice ids available in the loaded model."""
     state = _require_state()
-    _, voices = await anyio.to_thread.run_sync(_require_kokoro, state)
+    _, voices = await anyio.to_thread.run_sync(_require_tts, state)
     return list(voices)
 
 

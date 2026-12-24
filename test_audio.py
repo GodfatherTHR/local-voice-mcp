@@ -64,6 +64,29 @@ def transcribe_direct(
     return text, time.perf_counter() - started, info.language
 
 
+def transcribe_bangla_direct(
+    state: server.AppState, audio_16k: np.ndarray
+) -> tuple[str, float, str]:
+    if state.whisper_bn is None:
+        raise RuntimeError(
+            "Bangla Whisper model is not loaded "
+            f"(error: {state.whisper_bn_error})"
+        )
+    started = time.perf_counter()
+    segments, info = state.whisper_bn.transcribe(
+        audio_16k,
+        language="bn",
+        beam_size=server.BANGLA_WHISPER_BEAM_SIZE,
+        vad_filter=True,
+        condition_on_previous_text=False,
+        without_timestamps=True,
+    )
+    text = " ".join(
+        segment.text.strip() for segment in segments if segment.text.strip()
+    ).strip()
+    return text, time.perf_counter() - started, info.language
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--voice", default=server.DEFAULT_VOICE)
@@ -93,6 +116,14 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="optional path to save the synthesized test sentence as WAV",
     )
+    parser.add_argument(
+        "--bangla",
+        action="store_true",
+        help=(
+            "also run the Bangla Piper bn_BD -> Bangla Whisper round-trip "
+            "in addition to the English checks"
+        ),
+    )
     args = parser.parse_args(argv)
 
     show_audio_devices()
@@ -103,8 +134,15 @@ def main(argv: list[str] | None = None) -> int:
     load_seconds = time.perf_counter() - load_started
     line(f"Models ready in {load_seconds:.2f}s")
     line(f"Voices: {len(state.voices)} (e.g. {', '.join(state.voices[:8])})")
-    line(f"Kokoro model: {state.kokoro_model_path.name}")
+    line(f"TTS model: {server.NEUTTS_REPO}")
     line(f"Whisper model: {server.WHISPER_DIR.name}")
+    bangla_stt = "ready" if state.whisper_bn is not None else f"NOT LOADED ({state.whisper_bn_error})"
+    bangla_tts = "ready" if state.piper_bn is not None else f"NOT LOADED ({state.piper_bn_error})"
+    line(f"Bangla Whisper model: {server.BANGLA_WHISPER_DIR.name} — {bangla_stt}")
+    line(
+        f"Bangla TTS model: {server.BANGLA_TTS_VOICE_ID} "
+        f"@ {state.piper_bn_sample_rate} Hz — {bangla_tts}"
+    )
     line("")
 
     if args.models_only:
@@ -178,6 +216,45 @@ def main(argv: list[str] | None = None) -> int:
         failures += 1
         line(f"FAIL: STT round-trip: {error}")
     line("")
+
+    # --- Bangla round-trip (Piper bn_BD -> Bangla Whisper) ------------------
+    if args.bangla:
+        line("Bangla round-trip (Piper bn_BD -> Bangla Whisper)")
+        line("-" * 72)
+        try:
+            bn_text = "আসসালামু আলাইকুম, এটি একটি স্থানীয় ভয়েস পরীক্ষা।"
+            bn_started = time.perf_counter()
+            bn_audio, bn_rate = server._synthesize_bangla(state, bn_text)
+            bn_seconds = time.perf_counter() - bn_started
+            bn_duration = bn_audio.size / bn_rate if bn_rate else 0.0
+            line(
+                f"OK: {bn_duration:.2f}s of audio at {bn_rate} Hz "
+                f"synthesized in {bn_seconds:.2f}s"
+            )
+            if not args.no_playback:
+                line("Playing Bangla sample through the default speaker...")
+                server._play_audio(bn_audio, bn_rate)
+                line("Bangla playback finished.")
+            bn_16k = server._to_16k_mono(bn_audio, bn_rate)
+            transcript, stt_seconds, detected = transcribe_bangla_direct(
+                state, bn_16k
+            )
+            line(f"Input  : {bn_text}")
+            line(f"Output : {transcript or '(empty)'}")
+            line(
+                f"OK: transcribed in {stt_seconds:.2f}s "
+                f"(detected language: {detected})"
+            )
+            if not transcript:
+                failures += 1
+                line("FAIL: Bangla STT returned an empty transcript")
+            elif not server._is_bangla(transcript):
+                failures += 1
+                line("FAIL: Bangla STT output is not in Bangla script")
+        except Exception as error:  # noqa: BLE001
+            failures += 1
+            line(f"FAIL: Bangla round-trip: {error}")
+        line("")
 
     # --- Live microphone ---------------------------------------------------
     if args.skip_mic:
